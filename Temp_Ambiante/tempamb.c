@@ -16,6 +16,15 @@
  * On passe alors en mode « thread » : un thread lit .../28-xxx/temperature
  * (le noyau fait la conversion, ce qui bloque ~750 ms) une fois par seconde
  * et tempamb_read() renvoie la dernière valeur lue, sans jamais bloquer.
+ *
+ * La ligne DATA a besoin d'une résistance de rappel vers 3,3 V. Sans
+ * résistance externe de 4,7 kOhm, la ligne reste à 0 et le pilote lit des
+ * zéros : 0,000 °C, CRC valide, donc AUCUNE erreur visible. tempamb_init()
+ * active donc toujours la résistance interne du Pi (« pinctrl set 17 pu »,
+ * sans root : groupe gpio), qui est perdue à chaque redémarrage.
+ * Si la sonde n'est pas encore connue du bus, elle apparaît au prochain
+ * balayage (jusqu'à ~10 s) : le thread la cherche en arrière-plan et
+ * tempamb_read() renvoie -ENODEV en attendant.
  */
 #define _POSIX_C_SOURCE 200809L
 #include "tempamb.h"
@@ -34,6 +43,7 @@
 #define TEMP_MIN_MC       (-55000)  /* plage du DS18B20, en milli-°C */
 #define TEMP_MAX_MC       125000
 #define TEMP_POWER_ON_MC  85000     /* valeur de reset = conversion non faite */
+#define TEMPAMB_GPIO      "17"      /* broche DATA de la sonde */
 
 static char s_bulk_path[PATH_LEN];  /* .../w1_bus_masterN/therm_bulk_read */
 static char s_temp_path[PATH_LEN];  /* .../28-xxxxxxxxxxxx/temperature    */
@@ -102,12 +112,32 @@ static int lire_temperature(float *temperature)
     return 0;
 }
 
+/* Active la résistance de rappel interne de la broche DATA */
+static void activer_pullup(void)
+{
+    if (system("pinctrl set " TEMPAMB_GPIO " pu >/dev/null 2>&1") != 0)
+        fprintf(stderr, "[TEMP AMBIANTE] impossible d'activer la resistance "
+                        "de rappel (pinctrl)\n");
+}
+
 static void *boucle_thread(void *arg)
 {
     (void)arg;
     while (!s_stop) {
         float t;
-        int rc = lire_temperature(&t);
+        int rc;
+
+        if (s_temp_path[0] == '\0') {
+            /* Sonde pas encore détectée par le bus : on la cherche */
+            rc = find_path(W1_DIR "28-*", "/temperature",
+                           s_temp_path, sizeof s_temp_path);
+            if (rc < 0)
+                s_temp_path[0] = '\0';
+            else
+                printf("[TEMP AMBIANTE] sonde detectee\n");
+        }
+
+        rc = (s_temp_path[0] != '\0') ? lire_temperature(&t) : -ENODEV;
 
         pthread_mutex_lock(&s_verrou);
         if (rc == 0)
@@ -128,16 +158,23 @@ int tempamb_init(void)
     s_ready = 0;
     s_pending = 0;
 
+    /* Toujours : sans résistance de rappel, les lectures valent 0 °C sans erreur */
+    activer_pullup();
+
     rc = find_path(W1_DIR "w1_bus_master*", "/therm_bulk_read",
                    s_bulk_path, sizeof s_bulk_path);
     if (rc < 0)
         return rc;
     rc = find_path(W1_DIR "28-*", "/temperature",
                    s_temp_path, sizeof s_temp_path);
-    if (rc < 0)
-        return rc;
-    if (access(s_bulk_path, W_OK) != 0) {
-        /* Pas root : lecture dans un thread pour ne pas bloquer le programme */
+    int sonde_absente = (rc < 0);
+    if (sonde_absente) {
+        /* Le thread attend que le bus trouve la sonde */
+        s_temp_path[0] = '\0';
+        printf("[TEMP AMBIANTE] sonde pas encore detectee, recherche en cours...\n");
+    }
+    if (sonde_absente || access(s_bulk_path, W_OK) != 0) {
+        /* Thread : pas root, ou sonde à attendre. Ne bloque pas le programme. */
         s_stop = 0;
         s_etat = -EAGAIN;
         if (pthread_create(&s_thread, NULL, boucle_thread, NULL) != 0)
