@@ -88,6 +88,7 @@ int main(void)
 
     int gps_fd = gps_ouvrir();
     int ecran_ok = ecran_init() == 0;
+    int log_ok = datalog_init() == 0;   // fichier CSV créé dès le lancement
 
     printf("[TEMP AMBIANTE] %s\n", amb_ok ? "OK" : "ERREUR");
     printf("[TEMP MOTEUR]  %s\n", mot_ok ? "OK" : "ERREUR");
@@ -95,6 +96,7 @@ int main(void)
     printf("[IMPULSIONS]   %s\n", imp_ok ? "OK" : "ERREUR");
     printf("[GPS]          %s\n", gps_fd >= 0 ? "OK" : "ERREUR");
     printf("[NEXTION]      %s\n", ecran_ok ? "OK" : "ERREUR");
+    printf("[DATALOG]      %s %s\n", log_ok ? "OK" : "ERREUR", datalog_fichier());
 
     if (gps_fd >= 0)
         gps_init(gps_fd);
@@ -233,7 +235,11 @@ int main(void)
             if (ecran_ok && ecran_display(&d) < 0)
                 printf("[NEXTION] ERREUR envoi des valeurs\n");
 
-            if (mesure && !pause)
+            // Une ligne par seconde dès le lancement, chrono lancé ou non
+            d.etat = !mesure ? DATALOG_ATTENTE
+                   : pause   ? DATALOG_PAUSE
+                   :           DATALOG_MESURE;
+            if (log_ok)
                 datalog_write(d);
 
             break;
@@ -253,6 +259,8 @@ int main(void)
         close(gps_fd);
 
     impulsion_close();
+
+    datalog_close();
 
     tempamb_close();
     tempmoteur_close();
