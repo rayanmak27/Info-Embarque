@@ -13,6 +13,8 @@
 #define UART_ERR_IMPOSSIBLE_TO_PARAM_UART -5
 
 int32_t UART_Init(RASPI raspi, uint32_t baud);
+/* Ouvre directement un port série par son chemin (ex. "/dev/serial0") */
+int32_t UART_InitPort(const char *port, uint32_t baud);
 void UART_Close(int32_t uart);
 
 bool UART_IsValidBaudRate(uint32_t baud);

@@ -68,7 +68,7 @@ static int texte(const char *nom, const char *format, double valeur)
 
 int ecran_init(void)
 {
-    fd_ecran = UART_Init(RASPI_4, 9600);
+    fd_ecran = UART_InitPort(ECRAN_PORT, 9600);
 
     if (fd_ecran < 0) {
         printf("[NEXTION] ERREUR ouverture UART (code=%d)\n", fd_ecran);
@@ -178,11 +178,18 @@ int ecran_read_event(void)
 
     while (read(fd_ecran, &c, 1) == 1) {
 
-        // Boutons : un seul octet
-        if (n == 0 &&
+        // Boutons : un seul octet. On les reconnaît même au milieu d'une
+        // réponse incomplète (avant, ils étaient ignorés si n != 0).
+        // Seule exception : l'octet qui suit 0x66 est un numéro de page.
+        int numero_de_page = (n == 1 && paquet[0] == 0x66);
+
+        if (!numero_de_page &&
             (c == EVT_START ||
              c == EVT_PAUSE ||
              c == EVT_FIN)) {
+
+            n = 0;   // la trame en cours est abandonnée
+            ff = 0;
 
             printf("[NEXTION RX] Bouton : 0x%02X\n", c);
             return c;

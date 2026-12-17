@@ -6,6 +6,11 @@
 // GPIO14 : TXD (broche 8)  -> RX de l'écran
 // GPIO15 : RXD (broche 10) <- TX de l'écran (boutons)
 // UART : 9600 bauds
+// /dev/serial0 pointe toujours vers l'UART de GPIO14/15, quel que soit le modèle
+// de Pi. La console série doit être désactivée (raspi-config > Interface Options
+// > Serial Port : login shell = Non, port matériel = Oui), sinon Linux écrit
+// aussi sur ce port et les boutons sont lus de travers.
+#define ECRAN_PORT "/dev/serial0"
  
 /* numéros de pages dans Nextion : adaptez-les */
 #define PAGE_PRET    0

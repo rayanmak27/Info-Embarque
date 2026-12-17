@@ -20,7 +20,7 @@ int gyro_init(void)
 void gyro_get_accel(float *x, float *y, float *z)
 {
 	if (!initialise) { *x = *y = *z = 0; return; }
-	mpu6050_get_accel(&mpu, x, y, z);
+	mpu6050_get_last_accel(&mpu, x, y, z); //Valeur du thread : pas d'acces I2C concurrent
 }
 
 void gyro_get_angles(float *roll, float *pitch, float *yaw)

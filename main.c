@@ -113,11 +113,15 @@ static void impulsions_lire(float *rpm)
 {
     if (!request || !buffer) return;
 
-    if (gpiod_line_request_wait_edge_events(request, 0) > 0) {
+    // On vide TOUTE la file : avant, seuls 16 événements étaient lus par
+    // passage, les autres s'accumulaient et le RPM prenait du retard.
+    while (gpiod_line_request_wait_edge_events(request, 0) > 0) {
 
         int n = gpiod_line_request_read_edge_events(
             request, buffer, 16
         );
+
+        if (n <= 0) break;
 
         for (int i = 0; i < n; i++) {
 
@@ -259,13 +263,14 @@ int main(void)
             d.timestamp = reference - debut - duree_pause;
         }
 
+        // Impulsions : lues à chaque tour (100 ms) pour ne pas prendre de retard
+        if (imp_ok)
+            impulsions_lire(&d.rpm);
+
         // Capteurs : cycle de 100 ms
         switch (cycle) {
 
         case 0:
-            if (imp_ok)
-                impulsions_lire(&d.rpm);
-
             // Demande au Nextion quelle page est affichée
             if (ecran_ok)
                 ecran_text("sendme");

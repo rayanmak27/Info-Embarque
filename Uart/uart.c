@@ -24,7 +24,15 @@ int32_t UART_Init(RASPI raspi, uint32_t baud)
     if(!Rapsi_IsValid(raspi))
         return UART_ERR_RASPI_INVALID;
 
-    int fd = open(Raspi_GetUArt_Folder(raspi), O_RDWR | O_NOCTTY | O_NONBLOCK);
+    return UART_InitPort(Raspi_GetUArt_Folder(raspi), baud);
+}
+
+int32_t UART_InitPort(const char *port, uint32_t baud)
+{
+    if(!UART_IsValidBaudRate(baud))
+        return UART_ERR_BAUDRATE_INVALID;
+
+    int fd = open(port, O_RDWR | O_NOCTTY | O_NONBLOCK);
     if (fd < 0) 
         return UART_ERR_IMPOSSIBLE_TO_READ_UART;
     
