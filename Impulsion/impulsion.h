@@ -1,53 +1,46 @@
-#ifndef GPIO_H
-#define GPIO_H
+#ifndef IMPULSION_H
+#define IMPULSION_H
 
-#include <gpiod.h>
-#include <stdint.h>
+// Mesure de la vitesse du moteur (tr/min) par comptage d'impulsions
+//
+// GPIO27 : entrée du capteur (broche 13), fronts montants
+//   - broche libre : pas d'I2C, SPI, UART ni 1-Wire dessus
+//   - pas une broche de démarrage (GPIO0 à 8 ont des rappels imposés)
+// Signal : 0 / 3,3 V maximum. Jamais 5 V directement : pont diviseur
+// ou optocoupleur si le capteur sort du 5 V ou plus.
+// Masse du capteur reliée à une masse du Pi (broche 14, à côté).
 
-/* Définition des constantes */
-#define CHIP_PATH "/dev/gpiochip0"
-#define SPEED_S_OFFSET 27
-#define GBF_S_OFFSET 17
+// Broche du capteur (numéro GPIO, pas numéro de broche physique)
+#ifndef IMPULSION_GPIO
+#define IMPULSION_GPIO 27
+#endif
 
-/* Noms utilisés dans gpio.c */
-#define SENSOR_OFFSET SPEED_S_OFFSET
-#define ACTUATOR_OFFSET GBF_S_OFFSET
+// Nombre d'impulsions par tour (aimants, dents, fentes...)
+#ifndef IMPULSIONS_PAR_TOUR
+#define IMPULSIONS_PAR_TOUR 1
+#endif
 
-/* Paramètres mécaniques (à adapter) */
-#define R 0.30 /* rayon de la roue en mètres */
-#define N 1    /* nombre d'impulsions par tour */
+// Résistance de rappel interne :
+//   0 = vers la masse (capteur qui sort 0 / 3,3 V)
+//   1 = vers 3,3 V (capteur à collecteur ouvert : effet Hall, optocoupleur)
+#ifndef IMPULSION_RAPPEL_HAUT
+#define IMPULSION_RAPPEL_HAUT 0
+#endif
 
-/* Temps max sans impulsion avant de considérer le moteur à l'arrêt (ns) */
-#define PULSE_TIMEOUT_NS 6000000000LL
+// Anti-rebond en microsecondes. 100 us = 10 000 impulsions/s maximum,
+// soit 600 000 tr/min avec 1 impulsion par tour.
+#ifndef IMPULSION_ANTI_REBOND_US
+#define IMPULSION_ANTI_REBOND_US 100
+#endif
 
-/* Déclaration des fonctions */
+// Sans impulsion pendant ce temps, le moteur est considéré à l'arrêt.
+// 2 s = 30 tr/min minimum mesurable avec 1 impulsion par tour.
+#ifndef IMPULSION_ARRET_MS
+#define IMPULSION_ARRET_MS 2000
+#endif
 
-/* Initialisation du contrôleur GPIO */
-struct gpiod_chip *gpio_init(void);
-
-/* Configuration et réservation des broches */
-struct gpiod_line_request *gpio_configure(
-    struct gpiod_chip *chip);
-
-/* Lecture du capteur (speed_s) */
-enum gpiod_line_value gpio_read_sensor(
-    struct gpiod_line_request *request);
-
-/* Commande de l'actionneur (gbf_s) */
-int gpio_control_actuator(
-    struct gpiod_line_request *request,
-    enum gpiod_line_value value);
-
-/* Vitesse du moteur en km/h, calculée à partir des impulsions du capteur.
- * Bloque jusqu'à la prochaine mesure complète (deux impulsions successives).
- * Retour : vitesse en km/h
- *          0.0 si aucune impulsion pendant PULSE_TIMEOUT_NS (arrêt)
- *         -1.0 en cas d'erreur */
-double v_moteur(struct gpiod_line_request *request);
-
-/* Libération des ressources */
-void gpio_cleanup(
-    struct gpiod_chip *chip,
-    struct gpiod_line_request *request);
+int  impulsion_init(void);              // 0 = OK, -1 = erreur
+int  impulsion_lire_rpm(float *rpm);    // non bloquant, 0 = OK, -1 = erreur
+void impulsion_close(void);
 
 #endif

@@ -7,24 +7,16 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <termios.h>
-#include <gpiod.h>
 
 #include "DataLog/datalog.h"
 #include "Ecran/ecran.h"
 #include "GPS/gps.h"
 #include "Gyro/gyro.h"
+#include "Impulsion/impulsion.h"
 #include "Temp_Ambiante/tempamb.h"
 #include "Temp_Moteur/tempmoteur.h"
 
-#define GPIO_IMPULSION 27
-
 static volatile sig_atomic_t actif = 1;
-
-static struct gpiod_chip *chip;
-static struct gpiod_line_request *request;
-static struct gpiod_edge_event_buffer *buffer;
-
-static uint64_t derniere_impulsion = 0;
 
 static void arreter(int sig)
 {
@@ -69,83 +61,6 @@ static int gps_ouvrir(void)
     return fd;
 }
 
-static int impulsions_init(void)
-{
-    chip = gpiod_chip_open("/dev/gpiochip0");
-
-    if (!chip) return -1;
-
-    struct gpiod_line_settings *s = gpiod_line_settings_new();
-    struct gpiod_line_config *c = gpiod_line_config_new();
-
-    if (!s || !c) {
-        gpiod_line_settings_free(s);
-        gpiod_line_config_free(c);
-        return -1;
-    }
-
-    unsigned int gpio = GPIO_IMPULSION;
-
-    gpiod_line_settings_set_direction(
-        s, GPIOD_LINE_DIRECTION_INPUT
-    );
-
-    gpiod_line_settings_set_edge_detection(
-        s, GPIOD_LINE_EDGE_RISING
-    );
-
-    gpiod_line_settings_set_event_clock(
-        s, GPIOD_LINE_CLOCK_MONOTONIC
-    );
-
-    gpiod_line_config_add_line_settings(c, &gpio, 1, s);
-
-    request = gpiod_chip_request_lines(chip, NULL, c);
-    buffer = gpiod_edge_event_buffer_new(16);
-
-    gpiod_line_settings_free(s);
-    gpiod_line_config_free(c);
-
-    return (request && buffer) ? 0 : -1;
-}
-
-static void impulsions_lire(float *rpm)
-{
-    if (!request || !buffer) return;
-
-    // On vide TOUTE la file : avant, seuls 16 événements étaient lus par
-    // passage, les autres s'accumulaient et le RPM prenait du retard.
-    while (gpiod_line_request_wait_edge_events(request, 0) > 0) {
-
-        int n = gpiod_line_request_read_edge_events(
-            request, buffer, 16
-        );
-
-        if (n <= 0) break;
-
-        for (int i = 0; i < n; i++) {
-
-            struct gpiod_edge_event *e =
-                gpiod_edge_event_buffer_get_event(buffer, i);
-
-            uint64_t instant =
-                gpiod_edge_event_get_timestamp_ns(e);
-
-            if (derniere_impulsion && instant > derniere_impulsion)
-                *rpm = 60e9f / (float)(instant - derniere_impulsion);
-
-            derniere_impulsion = instant;
-        }
-    }
-
-    if (derniere_impulsion &&
-        (uint64_t)(temps() * 1e9) - derniere_impulsion > 6000000000ULL) {
-
-        *rpm = 0;
-        derniere_impulsion = 0;
-    }
-}
-
 int main(void)
 {
     signal(SIGINT, arreter);
@@ -169,7 +84,7 @@ int main(void)
     int amb_ok = tempamb_init() == 0;
     int mot_ok = tempmoteur_init() == 0;
     int gyro_ok = gyro_init() == 0;
-    int imp_ok = impulsions_init() == 0;
+    int imp_ok = impulsion_init() == 0;
 
     int gps_fd = gps_ouvrir();
     int ecran_ok = ecran_init() == 0;
@@ -265,7 +180,7 @@ int main(void)
 
         // Impulsions : lues à chaque tour (100 ms) pour ne pas prendre de retard
         if (imp_ok)
-            impulsions_lire(&d.rpm);
+            impulsion_lire_rpm(&d.rpm);
 
         // Capteurs : cycle de 100 ms
         switch (cycle) {
@@ -337,14 +252,7 @@ int main(void)
     if (gps_fd >= 0)
         close(gps_fd);
 
-    if (buffer)
-        gpiod_edge_event_buffer_free(buffer);
-
-    if (request)
-        gpiod_line_request_release(request);
-
-    if (chip)
-        gpiod_chip_close(chip);
+    impulsion_close();
 
     tempamb_close();
     tempmoteur_close();
