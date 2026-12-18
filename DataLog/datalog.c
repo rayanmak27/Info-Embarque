@@ -18,7 +18,10 @@
 
 #define DATALOG_ENTETE "heure,temps_s,etat,chrono_s,rpm,tilt_x,tilt_y,tilt_z," \
                        "latitude,longitude,temp_ambiante,temp_moteur," \
-                       "vitesse_gps_kmh,altitude_m,accel_x,accel_y,accel_z\n"
+                       "vitesse_gps_kmh,altitude_m,accel_x_ms2,accel_y_ms2,accel_z_ms2\n"
+
+/* g -> m/s² */
+#define GRAVITE 9.81
 
 static FILE *fichier = NULL;
 static char chemin[320] = "";
@@ -147,7 +150,7 @@ void datalog_write(const DonneesVehicule m)
         strftime(heure, sizeof heure, "%H:%M:%S", &local);
     }
 
-    fprintf(fichier, "%s,%.1f,%s,%.1f,%.1f,%.2f,%.2f,%.2f,%.6f,%.6f,%.2f,%.2f,%.1f,%.1f,%.3f,%.3f,%.3f\n",
+    fprintf(fichier, "%s,%.1f,%s,%.1f,%.1f,%.2f,%.2f,%.2f,%.6f,%.6f,%.2f,%.2f,%.1f,%.1f,%.2f,%.2f,%.2f\n",
             heure, depuis_lancement,
             (m.etat >= 0 && m.etat <= 2) ? etats[m.etat] : "?",
             m.timestamp, m.rpm,
@@ -155,8 +158,8 @@ void datalog_write(const DonneesVehicule m)
             m.latitude, m.longitude,
             m.temp_ambiante, m.temp_moteur,
             m.vitesse_gps, m.altitude,
-            /* accélérations en g (≈ 1.000 sur z au repos) */
-            m.accel_x, m.accel_y, m.accel_z);
+            /* accélérations en m/s² (≈ 9.81 sur z au repos) */
+            m.accel_x * GRAVITE, m.accel_y * GRAVITE, m.accel_z * GRAVITE);
 
     // En direct : la ligne part tout de suite sur la carte SD, et reste
     // enregistrée même si le Pi est débranché brutalement.
