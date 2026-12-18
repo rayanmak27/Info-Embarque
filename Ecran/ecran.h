@@ -26,6 +26,7 @@
 #define EVT_PAUSE  0xA2
 #define EVT_FIN    0xA3
 #define EVT_LOG    0xA4   /* envoyer le fichier log : printh A4  ou  prints "log",0 */
+#define EVT_LOG_FC 0xFC   /* octet envoyé par le bouton log actuel (printh FC) */
  
 int ecran_init(void);
 int ecran_display(const DonneesVehicule *donnees);  /* 0 si tout est parti, -1 sinon */

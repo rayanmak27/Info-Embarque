@@ -164,7 +164,8 @@ int ecran_display(const DonneesVehicule *d)
  * A1 = démarrer / continuer
  * A2 = pause
  * A3 = terminer
- * A4 ou texte "log" = envoyer le fichier log au PC
+ * A4, FC ou texte "log" = envoyer le fichier log au PC
+ * 00 00 00 FF FF FF = écran démarré, 88 FF FF FF = écran prêt
  * 66 XX FF FF FF = numéro de page (réponse à sendme)
  * 1A FF FF FF = commande invalide
  */
@@ -223,6 +224,14 @@ int ecran_read_event(void)
             return c;
         }
 
+        // Bouton log actuel de l'écran : envoie l'octet FC
+        if (!numero_de_page && c == EVT_LOG_FC) {
+            n = 0;
+            ff = 0;
+            printf("[NEXTION RX] Bouton log (0xFC)\n");
+            return EVT_LOG;
+        }
+
         // Reconstitution des réponses Nextion
         if (n < (int)sizeof(paquet)) {
             paquet[n++] = c;
@@ -255,6 +264,14 @@ int ecran_read_event(void)
             else if (paquet[0] == 0x1A) {
                 nb_erreurs++;
                 printf("[NEXTION] ERREUR composant (0x1A)\n");
+            }
+
+            else if (paquet[0] == 0x00 && n == 6) {
+                printf("[NEXTION RX] Ecran demarre\n");
+            }
+
+            else if (paquet[0] == 0x88 && n == 4) {
+                printf("[NEXTION RX] Ecran pret\n");
             }
 
             else if (n > 3) {   /* FF FF FF seuls : fin d'une commande déjà traitée */
