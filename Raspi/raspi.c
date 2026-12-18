@@ -41,7 +41,9 @@ const char* Raspi_GetUArt_Folder(RASPI raspi)
         case RASPI_3:
         case RASPI_4:
         case RASPI_400:
-            return UART_FOLDER[1];
+            /* /dev/serial0 suit toujours l'UART de GPIO14/15 : ttyAMA0 ou ttyS0
+             * selon la config (ttyS0 n'existe pas avec dtoverlay=miniuart-bt). */
+            return "/dev/serial0";
 
         case RASPI_5:
             /* GPIO14/15 = ttyAMA0 (avec dtparam=uart0=on).

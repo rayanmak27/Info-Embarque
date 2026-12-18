@@ -81,7 +81,14 @@ typedef struct {
 	bool calc_yaw;
 
 	pthread_t thread;
+
+	//Partage entre le thread de mise a jour et le programme principal
+	pthread_mutex_t verrou;
+	float derniere_accel[3]; //Derniere acceleration lue par le thread (en g)
 } MPU6050;
+
+//Periode du thread de mise a jour : 5 ms = 200 Hz (frequence d'echantillonnage du capteur)
+#define MPU_PERIODE_US 5000
 
 int  mpu6050_init(MPU6050 *mpu, int8_t addr);   //0 = OK, -1 = erreur
 void mpu6050_get_accel_raw(MPU6050 *mpu, float *x, float *y, float *z);
@@ -91,5 +98,7 @@ void mpu6050_get_gyro(MPU6050 *mpu, float *roll, float *pitch, float *yaw); //en
 void mpu6050_get_offsets(MPU6050 *mpu, float *ax_off, float *ay_off, float *az_off,
                          float *gr_off, float *gp_off, float *gy_off);
 int  mpu6050_get_angle(MPU6050 *mpu, int axis, float *result);           //0 = OK
+//Derniere acceleration lue par le thread, sans acces au bus I2C (en g)
+void mpu6050_get_last_accel(MPU6050 *mpu, float *x, float *y, float *z);
 
 #endif

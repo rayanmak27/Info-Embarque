@@ -33,10 +33,20 @@
 #define SPI_VITESSE_HZ 1000000u
 #define ATTENTE_NS 250000000LL
 
+// Le bit « sonde ouverte » clignote sur ce montage alors que la température
+// reste juste (mauvais contact ou bruit) : mesuré à 1 dans ~60 % des lectures,
+// au hasard, avec des séries jusqu'à 10 lectures de suite. On ne signale la
+// sonde ouverte qu'après SEUIL_OUVERT lectures consécutives, soit ~30 s à
+// une lecture par seconde (probabilité d'une fausse alerte : ~1 sur 5 millions).
+#ifndef SEUIL_OUVERT
+#define SEUIL_OUVERT 30
+#endif
+
 static int spi_fd = -1;
 static int64_t derniere_lecture_ns = 0;
 static float derniere_valeur = 0.0f;
 static int valeur_connue = 0;
+static int nb_ouvert = 0;   // lectures consécutives avec « sonde ouverte »
 
 static int64_t temps_ns(void)
 {
@@ -49,15 +59,14 @@ static int64_t temps_ns(void)
 #if TEMPMOTEUR_PUCE == 6675
 
 // D15 et D1 valent toujours 0, D2 signale une sonde ouverte
-static int decoder(const uint8_t *rx, float *valeur)
+static int decoder(const uint8_t *rx, float *valeur, int *ouvert)
 {
     uint16_t trame = (uint16_t)(((uint16_t)rx[0] << 8) | rx[1]);
 
     if (trame == 0 || (trame & 0x8002u) != 0)
         return TEMPMOTEUR_ERR_TRAME;
-    if ((trame & 0x0004u) != 0)
-        return TEMPMOTEUR_ERR_SONDE;
 
+    *ouvert = (trame & 0x0004u) != 0;
     *valeur = (float)(trame >> 3) * 0.25f;
     return 0;
 }
@@ -65,16 +74,18 @@ static int decoder(const uint8_t *rx, float *valeur)
 #else
 
 // D17 et D3 valent toujours 0, D16 signale un défaut de sonde
-static int decoder(const uint8_t *rx, float *valeur)
+static int decoder(const uint8_t *rx, float *valeur, int *ouvert)
 {
     uint32_t trame = ((uint32_t)rx[0] << 24) | ((uint32_t)rx[1] << 16)
                    | ((uint32_t)rx[2] << 8) | (uint32_t)rx[3];
 
     if (trame == 0 || (trame & 0x00020008u) != 0)
         return TEMPMOTEUR_ERR_TRAME;
+    // Sur le MAX31855, D16 = défaut réel et la température est alors invalide
     if ((trame & 0x00010000u) != 0)
         return TEMPMOTEUR_ERR_SONDE;
 
+    *ouvert = 0;
     *valeur = (float)((int32_t)trame >> 18) * 0.25f;
     return 0;
 }
@@ -104,6 +115,7 @@ int tempmoteur_init(void)
 
     derniere_lecture_ns = temps_ns();
     valeur_connue = 0;
+    nb_ouvert = 0;
     return 0;
 }
 
@@ -113,6 +125,7 @@ int tempmoteur_read(float *temperature)
     struct spi_ioc_transfer tr;
     int64_t maintenant;
     float valeur = 0.0f;
+    int ouvert = 0;
     int erreur;
 
     if (spi_fd < 0 || temperature == NULL)
@@ -140,9 +153,17 @@ int tempmoteur_read(float *temperature)
     if (ioctl(spi_fd, SPI_IOC_MESSAGE(1), &tr) < 0)
         return TEMPMOTEUR_ERR_SPI;
 
-    erreur = decoder(rx, &valeur);
+    erreur = decoder(rx, &valeur, &ouvert);
     if (erreur < 0)
         return erreur;
+
+    // « Sonde ouverte » isolée : on garde la mesure, qui reste juste
+    if (ouvert) {
+        if (++nb_ouvert >= SEUIL_OUVERT)
+            return TEMPMOTEUR_ERR_SONDE;
+    } else {
+        nb_ouvert = 0;
+    }
 
     derniere_valeur = valeur;
     valeur_connue = 1;

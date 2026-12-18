@@ -19,11 +19,38 @@
 static void *mpu6050_update(void *arg);
 
 //Lit un registre 16 bits (octet de poids fort a reg, poids faible a reg+1)
+//Les 2 octets sont lus en une seule transaction : sinon le capteur peut changer
+//de mesure entre les deux lectures et on melange deux valeurs differentes.
 static int16_t read_word(int fd, uint8_t reg)
 {
-	int hi = i2c_smbus_read_byte_data(fd, reg);
-	int lo = i2c_smbus_read_byte_data(fd, reg + 1);
-	return (int16_t)((hi << 8) | lo);
+	uint8_t b[2] = {0, 0};
+	if (i2c_smbus_read_i2c_block_data(fd, reg, 2, b) != 2)
+		return 0;
+	return (int16_t)((b[0] << 8) | b[1]);
+}
+
+//Lit accelerometre + gyroscope (registres 0x3B a 0x48) en une seule transaction
+static int read_all(int fd, float a[3], float g[3])
+{
+	uint8_t b[14];
+	if (i2c_smbus_read_i2c_block_data(fd, 0x3b, 14, b) != 14)
+		return -1;
+
+	//b[6..7] = temperature interne, ignoree
+	int16_t ax = (int16_t)((b[0]  << 8) | b[1]);
+	int16_t ay = (int16_t)((b[2]  << 8) | b[3]);
+	int16_t az = (int16_t)((b[4]  << 8) | b[5]);
+	int16_t gx = (int16_t)((b[8]  << 8) | b[9]);
+	int16_t gy = (int16_t)((b[10] << 8) | b[11]);
+	int16_t gz = (int16_t)((b[12] << 8) | b[13]);
+
+	a[0] = round((ax - A_OFF_X) * 1000.0 / ACCEL_SENS) / 1000.0;
+	a[1] = round((ay - A_OFF_Y) * 1000.0 / ACCEL_SENS) / 1000.0;
+	a[2] = round((az - A_OFF_Z) * 1000.0 / ACCEL_SENS) / 1000.0;
+	g[0] = round((gx - G_OFF_X) * 1000.0 / GYRO_SENS) / 1000.0;
+	g[1] = round((gy - G_OFF_Y) * 1000.0 / GYRO_SENS) / 1000.0;
+	g[2] = round((gz - G_OFF_Z) * 1000.0 / GYRO_SENS) / 1000.0;
+	return 0;
 }
 
 int mpu6050_init(MPU6050 *mpu, int8_t addr)
@@ -70,6 +97,8 @@ int mpu6050_init(MPU6050 *mpu, int8_t addr)
 	i2c_smbus_write_byte_data(mpu->f_dev, 0x00, 0x81);
 	i2c_smbus_write_byte_data(mpu->f_dev, 0x01, 0x01);
 	i2c_smbus_write_byte_data(mpu->f_dev, 0x02, 0x81);
+
+	pthread_mutex_init(&mpu->verrou, NULL);
 
 	//Equivalent de std::thread(...).detach()
 	if (pthread_create(&mpu->thread, NULL, mpu6050_update, mpu) != 0) {
@@ -135,10 +164,21 @@ void mpu6050_get_offsets(MPU6050 *mpu, float *ax_off, float *ay_off, float *az_o
 	*az_off -= ACCEL_SENS; //On retire 1g (gravite)
 }
 
+void mpu6050_get_last_accel(MPU6050 *mpu, float *x, float *y, float *z)
+{
+	pthread_mutex_lock(&mpu->verrou);
+	*x = mpu->derniere_accel[0];
+	*y = mpu->derniere_accel[1];
+	*z = mpu->derniere_accel[2];
+	pthread_mutex_unlock(&mpu->verrou);
+}
+
 int mpu6050_get_angle(MPU6050 *mpu, int axis, float *result)
 {
 	if (axis >= 0 && axis <= 2) {
+		pthread_mutex_lock(&mpu->verrou);
 		*result = mpu->angle[axis];
+		pthread_mutex_unlock(&mpu->verrou);
 		return 0;
 	}
 	fprintf(stderr, "ERR (mpu6050_get_angle): 'axis' doit etre entre 0 et 2 (roll, pitch, yaw)\n");
@@ -152,11 +192,31 @@ static void *mpu6050_update(void *arg)
 	MPU6050 *mpu = (MPU6050 *)arg;
 	float ax, ay, az, gr, gp, gy; //Anciennes variables membres, maintenant locales
 
-	clock_gettime(CLOCK_REALTIME, &mpu->start);
+	float a[3], g[3];
+
+	//Horloge monotone : CLOCK_REALTIME peut sauter (synchro NTP) et fausser dt
+	clock_gettime(CLOCK_MONOTONIC, &mpu->start);
 
 	while (1) {
-		mpu6050_get_gyro(mpu, &gr, &gp, &gy);
-		mpu6050_get_accel(mpu, &ax, &ay, &az);
+		//Pause : sans elle le thread occupait un coeur a 100 % et le bus I2C
+		//en continu, ce qui ralentissait tous les autres capteurs
+		struct timespec pause = {0, MPU_PERIODE_US * 1000L};
+		nanosleep(&pause, NULL); //usleep n'existe pas avec _POSIX_C_SOURCE 200809L
+
+		clock_gettime(CLOCK_MONOTONIC, &mpu->end);
+		mpu->dt = (mpu->end.tv_sec - mpu->start.tv_sec) + (mpu->end.tv_nsec - mpu->start.tv_nsec) / 1e9;
+		mpu->start = mpu->end;
+
+		if (read_all(mpu->f_dev, a, g) != 0)
+			continue; //Lecture I2C ratee : on garde les anciennes valeurs
+
+		ax = a[0]; ay = a[1]; az = a[2];
+		gr = g[0]; gp = g[1]; gy = g[2];
+
+		pthread_mutex_lock(&mpu->verrou);
+		mpu->derniere_accel[0] = ax;
+		mpu->derniere_accel[1] = ay;
+		mpu->derniere_accel[2] = az;
 
 		//Axe X (roll)
 		mpu->accel_angle[0] = atan2(az, ay) * RAD_T_DEG - 90.0;
@@ -200,10 +260,7 @@ static void *mpu6050_update(void *arg)
 			mpu->angle[2] = 0;
 			mpu->gyro_angle[2] = 0;
 		}
-
-		clock_gettime(CLOCK_REALTIME, &mpu->end);
-		mpu->dt = (mpu->end.tv_sec - mpu->start.tv_sec) + (mpu->end.tv_nsec - mpu->start.tv_nsec) / 1e9;
-		clock_gettime(CLOCK_REALTIME, &mpu->start);
+		pthread_mutex_unlock(&mpu->verrou);
 	}
 
 	return NULL;
