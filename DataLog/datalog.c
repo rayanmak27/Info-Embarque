@@ -20,9 +20,6 @@
                        "latitude,longitude,temp_ambiante,temp_moteur," \
                        "vitesse_gps_kmh,altitude_m,accel_x,accel_y,accel_z\n"
 
-/* Les accélérations sont écrites divisées par cette valeur */
-#define ACCEL_DIVISEUR 1000.0
-
 static FILE *fichier = NULL;
 static char chemin[320] = "";
 static char dossier_log[200] = "";
@@ -180,7 +177,7 @@ void datalog_write(const DonneesVehicule m)
         strftime(heure, sizeof heure, "%H:%M:%S", &local);
     }
 
-    fprintf(fichier, "%s,%.1f,%s,%.1f,%.1f,%.2f,%.2f,%.2f,%.6f,%.6f,%.2f,%.2f,%.1f,%.1f,%.6f,%.6f,%.6f\n",
+    fprintf(fichier, "%s,%.1f,%s,%.1f,%.1f,%.2f,%.2f,%.2f,%.6f,%.6f,%.2f,%.2f,%.1f,%.1f,%.3f,%.3f,%.3f\n",
             heure, depuis_lancement,
             (m.etat >= 0 && m.etat <= 2) ? etats[m.etat] : "?",
             m.timestamp, m.rpm,
@@ -188,9 +185,8 @@ void datalog_write(const DonneesVehicule m)
             m.latitude, m.longitude,
             m.temp_ambiante, m.temp_moteur,
             m.vitesse_gps, m.altitude,
-            /* accélérations divisées par 1000 (demande de l'équipe) */
-            m.accel_x / ACCEL_DIVISEUR, m.accel_y / ACCEL_DIVISEUR,
-            m.accel_z / ACCEL_DIVISEUR);
+            /* accélérations en g (≈ 1.000 sur z au repos) */
+            m.accel_x, m.accel_y, m.accel_z);
 
     // En direct : la ligne part tout de suite sur la carte SD, et reste
     // enregistrée même si le Pi est débranché brutalement.
