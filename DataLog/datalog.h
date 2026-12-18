@@ -5,10 +5,8 @@
 //
 // Un nouveau fichier CSV est créé à chaque lancement du programme :
 //   ~/logs/log_AAAA-MM-JJ_HH-MM-SS.csv   (+ lien ~/logs/dernier.csv)
-// La date et l'heure viennent du GPS (heure belge, DATALOG_FUSEAU). Tant
-// que le GPS n'a pas donné l'heure, le fichier s'appelle
-// log_attente-gps_<heure du Pi>.csv et la colonne heure est vide ; il est
-// renommé avec l'heure GPS du lancement dès que le GPS la donne.
+// Le nom ne change jamais. La colonne heure vient du GPS (heure belge,
+// DATALOG_FUSEAU) ; elle est vide tant que le GPS n'a pas donné l'heure.
 // Une ligne est écrite et envoyée sur la carte à chaque appel (1 par seconde),
 // même hors chrono : la colonne « etat » dit si une mesure est en cours.
 

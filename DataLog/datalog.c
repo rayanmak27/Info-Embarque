@@ -52,31 +52,6 @@ static void mettre_a_jour_lien(const char *nom)
         perror("[DATALOG] lien dernier.csv");
 }
 
-/* Renomme le fichier avec l'heure GPS du lancement */
-static void renommer_avec_heure_gps(void)
-{
-    char nom[64], nouveau[320];
-    time_t debut = maintenant_gps() - (time_t)(secondes_depuis(&lancement) + 0.5);
-    struct tm local;
-
-    localtime_r(&debut, &local);
-    strftime(nom, sizeof nom, "log_%Y-%m-%d_%H-%M-%S.csv", &local);
-    snprintf(nouveau, sizeof nouveau, "%s/%s", dossier_log, nom);
-
-    if (access(nouveau, F_OK) == 0) {   /* déjà pris : on ajoute un suffixe */
-        strftime(nom, sizeof nom, "log_%Y-%m-%d_%H-%M-%S_2.csv", &local);
-        snprintf(nouveau, sizeof nouveau, "%s/%s", dossier_log, nom);
-    }
-
-    if (rename(chemin, nouveau) == 0) {  /* le fichier reste ouvert */
-        printf("[DATALOG] Heure GPS recue : fichier renomme %s\n", nouveau);
-        snprintf(chemin, sizeof chemin, "%s", nouveau);
-        mettre_a_jour_lien(nom);
-    } else {
-        perror("[DATALOG] renommage");
-    }
-}
-
 void datalog_heure_gps(const char *date, const char *heure_utc)
 {
     int j, mo, a, h, mi, s;
@@ -95,11 +70,7 @@ void datalog_heure_gps(const char *date, const char *heure_utc)
     gps_epoch = timegm(&t);              /* le GPS donne l'heure UTC */
     clock_gettime(CLOCK_MONOTONIC, &gps_mono);
 
-    if (!heure_gps_ok) {
-        heure_gps_ok = 1;
-        if (fichier)
-            renommer_avec_heure_gps();
-    }
+    heure_gps_ok = 1;
 }
 
 int datalog_init(void)
@@ -126,13 +97,12 @@ int datalog_init(void)
         return -1;
     }
 
-    /* Nom provisoire (heure du Pi) tant que le GPS n'a pas donné l'heure */
+    /* Nom fixe : log_AAAA-MM-JJ_HH-MM-SS.csv (heure du lancement), jamais renommé.
+       Heure GPS si elle est déjà connue, sinon heure du Pi (synchronisée). */
     if (heure_gps_ok)
         t = maintenant_gps();
     localtime_r(&t, &local);
-    strftime(nom, sizeof nom, heure_gps_ok ? "log_%Y-%m-%d_%H-%M-%S.csv"
-                                           : "log_attente-gps_%Y-%m-%d_%H-%M-%S.csv",
-             &local);
+    strftime(nom, sizeof nom, "log_%Y-%m-%d_%H-%M-%S.csv", &local);
     snprintf(chemin, sizeof chemin, "%s/%s", dossier_log, nom);
 
     fichier = fopen(chemin, "w");
