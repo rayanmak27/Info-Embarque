@@ -9,6 +9,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <errno.h>
+#include <ctype.h>
 
 #define VITESSE_MAX 200.0f
 
@@ -167,6 +168,18 @@ int ecran_display(const DonneesVehicule *d)
  * 66 XX FF FF FF = numéro de page (réponse à sendme)
  * 1A FF FF FF = commande invalide
  */
+/* Affiche des octets reçus en hexa et en texte, pour voir ce que l'écran envoie */
+static void afficher_octets(const char *quoi, const uint8_t *o, int n)
+{
+    printf("[NEXTION RX] %s :", quoi);
+    for (int i = 0; i < n; i++)
+        printf(" %02X", o[i]);
+    printf("   \"");
+    for (int i = 0; i < n; i++)
+        putchar(o[i] >= 0x20 && o[i] < 0x7F ? o[i] : '.');
+    printf("\"\n");
+}
+
 int ecran_read_event(void)
 {
     static uint8_t paquet[16];
@@ -180,10 +193,10 @@ int ecran_read_event(void)
 
     while (read(fd_ecran, &c, 1) == 1) {
 
-        // Commande texte "log" (prints "log",0 côté Nextion)
+        // Commande texte "log" (prints "log",0 côté Nextion), majuscules acceptées
         derniers[0] = derniers[1];
         derniers[1] = derniers[2];
-        derniers[2] = (char)c;
+        derniers[2] = (char)tolower(c);   /* log, Log ou LOG */
         if (derniers[0] == 'l' && derniers[1] == 'o' && derniers[2] == 'g') {
             derniers[2] = 0;
             n = 0;
@@ -214,6 +227,7 @@ int ecran_read_event(void)
         if (n < (int)sizeof(paquet)) {
             paquet[n++] = c;
         } else {
+            afficher_octets("Octets inconnus", paquet, n);
             n = 0;
             ff = 0;
             continue;
@@ -243,9 +257,21 @@ int ecran_read_event(void)
                 printf("[NEXTION] ERREUR composant (0x1A)\n");
             }
 
+            else if (n > 3) {   /* FF FF FF seuls : fin d'une commande déjà traitée */
+                afficher_octets("Trame inconnue", paquet, n);
+            }
+
             n = 0;
             ff = 0;
         }
+    }
+
+    // Octets reçus sans FF FF FF final (ni bouton ni commande connue) :
+    // on les affiche pour voir ce que le bouton envoie vraiment.
+    // Une réponse de page (66 ..) encore incomplète est gardée pour la suite.
+    if (n > 0 && ff == 0 && !(paquet[0] == 0x66 && n < 5)) {
+        afficher_octets("Recu (non reconnu)", paquet, n);
+        n = 0;
     }
 
     return EVT_AUCUN;

@@ -159,6 +159,7 @@ int main(void)
         else if (evt == EVT_LOG) {
 
             // Envoi du fichier log sur le Bureau du PC de Rayan
+            printf("[LOG] Bouton log appuye : envoi du fichier au PC\n");
             datalog_envoyer_pc();
         }
 
