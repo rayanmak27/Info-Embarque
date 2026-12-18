@@ -163,6 +163,7 @@ int ecran_display(const DonneesVehicule *d)
  * A1 = démarrer / continuer
  * A2 = pause
  * A3 = terminer
+ * A4 ou texte "log" = envoyer le fichier log au PC
  * 66 XX FF FF FF = numéro de page (réponse à sendme)
  * 1A FF FF FF = commande invalide
  */
@@ -171,12 +172,25 @@ int ecran_read_event(void)
     static uint8_t paquet[16];
     static int n = 0;
     static int ff = 0;
+    static char derniers[3] = {0, 0, 0};   /* 3 derniers octets reçus */
 
     uint8_t c;
 
     if (fd_ecran < 0) return -1;
 
     while (read(fd_ecran, &c, 1) == 1) {
+
+        // Commande texte "log" (prints "log",0 côté Nextion)
+        derniers[0] = derniers[1];
+        derniers[1] = derniers[2];
+        derniers[2] = (char)c;
+        if (derniers[0] == 'l' && derniers[1] == 'o' && derniers[2] == 'g') {
+            derniers[2] = 0;
+            n = 0;
+            ff = 0;
+            printf("[NEXTION RX] Commande : log\n");
+            return EVT_LOG;
+        }
 
         // Boutons : un seul octet. On les reconnaît même au milieu d'une
         // réponse incomplète (avant, ils étaient ignorés si n != 0).
@@ -186,7 +200,8 @@ int ecran_read_event(void)
         if (!numero_de_page &&
             (c == EVT_START ||
              c == EVT_PAUSE ||
-             c == EVT_FIN)) {
+             c == EVT_FIN ||
+             c == EVT_LOG)) {
 
             n = 0;   // la trame en cours est abandonnée
             ff = 0;

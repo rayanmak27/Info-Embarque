@@ -10,7 +10,9 @@
 // de Pi. La console série doit être désactivée (raspi-config > Interface Options
 // > Serial Port : login shell = Non, port matériel = Oui), sinon Linux écrit
 // aussi sur ce port et les boutons sont lus de travers.
+#ifndef ECRAN_PORT
 #define ECRAN_PORT "/dev/serial0"
+#endif
  
 /* numéros de pages dans Nextion : adaptez-les */
 #define PAGE_PRET    0
@@ -23,6 +25,7 @@
 #define EVT_START  0xA1
 #define EVT_PAUSE  0xA2
 #define EVT_FIN    0xA3
+#define EVT_LOG    0xA4   /* envoyer le fichier log : printh A4  ou  prints "log",0 */
  
 int ecran_init(void);
 int ecran_display(const DonneesVehicule *donnees);  /* 0 si tout est parti, -1 sinon */

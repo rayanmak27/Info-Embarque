@@ -44,5 +44,16 @@ void datalog_write(const DonneesVehicule m);
 void datalog_close(void);
 void transfer_log(const char win_or_linux); //'w' pour Windows, 'l' pour Linux
 
+// Envoie le fichier en cours sur le Bureau du PC Linux de Rayan, en
+// arrière-plan (le programme continue de mesurer pendant l'envoi).
+// Destination : 1re ligne de ~/logs/destination.txt (ex. rayanmak@192.168.1.20
+// ou rayanmak@pc-rayan.local), sinon DATALOG_DEST_LINUX.
+// Le Pi doit pouvoir se connecter sans mot de passe (clé SSH installée
+// sur le PC avec ssh-copy-id).
+#ifndef DATALOG_DEST_LINUX
+#define DATALOG_DEST_LINUX "rayanmak@172.20.10.11"
+#endif
+void datalog_envoyer_pc(void);
+
 
 #endif

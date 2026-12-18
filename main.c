@@ -156,6 +156,12 @@ int main(void)
             }
         }
 
+        else if (evt == EVT_LOG) {
+
+            // Envoi du fichier log sur le Bureau du PC de Rayan
+            datalog_envoyer_pc();
+        }
+
         else if (evt == EVT_FIN) {
 
             if (mesure) {

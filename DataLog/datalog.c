@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "datalog.h"
 #include <errno.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -107,6 +108,33 @@ void datalog_write(const DonneesVehicule m)
     fsync(fileno(fichier));
 }
 
+static volatile int envoi_en_cours = 0;
+
+static void *thread_envoi(void *arg)
+{
+    (void)arg;
+    transfer_log('l');
+    envoi_en_cours = 0;
+    return NULL;
+}
+
+void datalog_envoyer_pc(void)
+{
+    pthread_t t;
+
+    if (envoi_en_cours) {
+        printf("[DATALOG] Envoi deja en cours\n");
+        return;
+    }
+    envoi_en_cours = 1;
+    if (pthread_create(&t, NULL, thread_envoi, NULL) != 0) {
+        envoi_en_cours = 0;
+        printf("[DATALOG] ERREUR lancement de l'envoi\n");
+        return;
+    }
+    pthread_detach(t);
+}
+
 void datalog_close(void)
 {
     if (fichier) {
@@ -115,9 +143,31 @@ void datalog_close(void)
     }
 }
 
+// Destination du PC Linux : ~/logs/destination.txt, sinon DATALOG_DEST_LINUX
+static void lire_destination(char *dest, size_t taille)
+{
+    char fichier_dest[256];
+    FILE *f;
+
+    snprintf(dest, taille, "%s", DATALOG_DEST_LINUX);
+    snprintf(fichier_dest, sizeof fichier_dest, "%s/logs/destination.txt",
+             getenv("HOME") ? getenv("HOME") : "/tmp");
+
+    f = fopen(fichier_dest, "r");
+    if (!f)
+        return;
+    if (fgets(dest, (int)taille, f)) {
+        dest[strcspn(dest, " \r\n")] = '\0';
+        if (dest[0] == '\0')
+            snprintf(dest, taille, "%s", DATALOG_DEST_LINUX);
+    }
+    fclose(f);
+}
+
 void transfer_log(const char win_or_linux)
 {
-    char cmd[512];
+    char cmd[1024];
+    char dest[128];
 
     if (chemin[0] == '\0')
         return;
@@ -125,8 +175,20 @@ void transfer_log(const char win_or_linux)
     //fonction qui envoie d'un linux sur soit un windows soit un linux
     if (win_or_linux == 'l')
     {
-        snprintf(cmd, sizeof cmd, "scp -o BatchMode=yes '%s' 'rayanmak@172.20.10.11:/home/rayanmak/Documents/Ingé/'", chemin);
-        system(cmd);
+        // Le dossier Bureau est demandé au PC (« Bureau » en français,
+        // « Desktop » en anglais), Desktop par défaut.
+        lire_destination(dest, sizeof dest);
+        snprintf(cmd, sizeof cmd,
+                 "d=$(ssh -o BatchMode=yes -o ConnectTimeout=5 '%s' "
+                 "'xdg-user-dir DESKTOP 2>/dev/null || echo Desktop') && "
+                 "scp -o BatchMode=yes -o ConnectTimeout=5 '%s' \"%s:$d/\"",
+                 dest, chemin, dest);
+        printf("[DATALOG] Envoi de %s vers %s (Bureau)...\n", chemin, dest);
+        if (system(cmd) == 0)
+            printf("[DATALOG] Envoi OK\n");
+        else
+            printf("[DATALOG] ERREUR envoi vers %s (PC allume ? meme "
+                   "reseau ? cle SSH installee ?)\n", dest);
     }
     else if (win_or_linux == 'w')
     {
