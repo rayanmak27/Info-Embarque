@@ -191,6 +191,27 @@ int main(void)
         if (imp_ok)
             impulsion_lire_rpm(&d.rpm);
 
+        // GPS : lu à chaque tour (100 ms) pour que l'heure GPS soit précise.
+        // On vide date/heure avant : elles ne sont remplies que si une trame
+        // de CE tour les contient (sinon une ancienne heure serait reprise).
+        if (gps_fd >= 0) {
+            gps.heure_utc[0] = '\0';
+            gps.date[0] = '\0';
+
+            if (gps_Read(&gps) > 0) {
+
+                if (gps.heure_utc[0] && gps.date[0])
+                    datalog_heure_gps(gps.date, gps.heure_utc);
+
+                if (gps.fix) {
+                    d.latitude = gps.latitude;
+                    d.longitude = gps.longitude;
+                    d.altitude = gps.altitude_m;
+                    d.vitesse_gps = gps.vitesse_kmh;
+                }
+            }
+        }
+
         // Capteurs : cycle de 100 ms
         switch (cycle) {
 
@@ -215,16 +236,6 @@ int main(void)
                     &d.tilt_y,
                     &d.tilt_z
                 );
-            }
-            break;
-
-        case 2:
-            if (gps_fd >= 0 && gps_Read(&gps) > 0 && gps.fix) {
-
-                d.latitude = gps.latitude;
-                d.longitude = gps.longitude;
-                d.altitude = gps.altitude_m;
-                d.vitesse_gps = gps.vitesse_kmh;
             }
             break;
 

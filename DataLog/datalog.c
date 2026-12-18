@@ -1,5 +1,6 @@
 //Rayan
 #define _POSIX_C_SOURCE 200809L
+#define _DEFAULT_SOURCE   /* timegm */
 #include "datalog.h"
 #include <errno.h>
 #include <pthread.h>
@@ -21,12 +22,88 @@
 
 static FILE *fichier = NULL;
 static char chemin[320] = "";
+static char dossier_log[200] = "";
 static struct timespec lancement;
+
+/* Horloge GPS : heure UTC reçue + temps écoulé depuis (horloge monotone) */
+static int heure_gps_ok = 0;
+static time_t gps_epoch;
+static struct timespec gps_mono;
+
+static double secondes_depuis(const struct timespec *t0)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (t.tv_sec - t0->tv_sec) + (t.tv_nsec - t0->tv_nsec) / 1e9;
+}
+
+static time_t maintenant_gps(void)
+{
+    return gps_epoch + (time_t)(secondes_depuis(&gps_mono) + 0.5);
+}
+
+static void mettre_a_jour_lien(const char *nom)
+{
+    char lien[220];
+
+    snprintf(lien, sizeof lien, "%s/dernier.csv", dossier_log);
+    unlink(lien);
+    if (symlink(nom, lien) < 0)
+        perror("[DATALOG] lien dernier.csv");
+}
+
+/* Renomme le fichier avec l'heure GPS du lancement */
+static void renommer_avec_heure_gps(void)
+{
+    char nom[64], nouveau[320];
+    time_t debut = maintenant_gps() - (time_t)(secondes_depuis(&lancement) + 0.5);
+    struct tm local;
+
+    localtime_r(&debut, &local);
+    strftime(nom, sizeof nom, "log_%Y-%m-%d_%H-%M-%S.csv", &local);
+    snprintf(nouveau, sizeof nouveau, "%s/%s", dossier_log, nom);
+
+    if (access(nouveau, F_OK) == 0) {   /* déjà pris : on ajoute un suffixe */
+        strftime(nom, sizeof nom, "log_%Y-%m-%d_%H-%M-%S_2.csv", &local);
+        snprintf(nouveau, sizeof nouveau, "%s/%s", dossier_log, nom);
+    }
+
+    if (rename(chemin, nouveau) == 0) {  /* le fichier reste ouvert */
+        printf("[DATALOG] Heure GPS recue : fichier renomme %s\n", nouveau);
+        snprintf(chemin, sizeof chemin, "%s", nouveau);
+        mettre_a_jour_lien(nom);
+    } else {
+        perror("[DATALOG] renommage");
+    }
+}
+
+void datalog_heure_gps(const char *date, const char *heure_utc)
+{
+    int j, mo, a, h, mi, s;
+    struct tm t;
+
+    if (!date || !heure_utc
+        || sscanf(date, "%d/%d/%d", &j, &mo, &a) != 3
+        || sscanf(heure_utc, "%d:%d:%d", &h, &mi, &s) != 3
+        || a < 2024 || a > 2070 || mo < 1 || mo > 12 || j < 1 || j > 31)
+        return;                          /* pas encore d'heure valide */
+
+    memset(&t, 0, sizeof t);
+    t.tm_year = a - 1900; t.tm_mon = mo - 1; t.tm_mday = j;
+    t.tm_hour = h; t.tm_min = mi; t.tm_sec = s;
+
+    gps_epoch = timegm(&t);              /* le GPS donne l'heure UTC */
+    clock_gettime(CLOCK_MONOTONIC, &gps_mono);
+
+    if (!heure_gps_ok) {
+        heure_gps_ok = 1;
+        if (fichier)
+            renommer_avec_heure_gps();
+    }
+}
 
 int datalog_init(void)
 {
-    char dossier[200];
-    char lien[220];
     char nom[64];
     time_t t = time(NULL);
     struct tm local;
@@ -34,20 +111,29 @@ int datalog_init(void)
     if (fichier)
         return 0;
 
+    /* Heure belge pour les noms de fichiers et la colonne heure */
+    setenv("TZ", DATALOG_FUSEAU, 1);
+    tzset();
+
     if (DATALOG_DOSSIER)
-        snprintf(dossier, sizeof dossier, "%s", (const char *)DATALOG_DOSSIER);
+        snprintf(dossier_log, sizeof dossier_log, "%s", (const char *)DATALOG_DOSSIER);
     else
-        snprintf(dossier, sizeof dossier, "%s/logs",
+        snprintf(dossier_log, sizeof dossier_log, "%s/logs",
                  getenv("HOME") ? getenv("HOME") : "/tmp");
 
-    if (mkdir(dossier, 0775) < 0 && errno != EEXIST) {
+    if (mkdir(dossier_log, 0775) < 0 && errno != EEXIST) {
         perror("[DATALOG] ERREUR creation du dossier");
         return -1;
     }
 
+    /* Nom provisoire (heure du Pi) tant que le GPS n'a pas donné l'heure */
+    if (heure_gps_ok)
+        t = maintenant_gps();
     localtime_r(&t, &local);
-    strftime(nom, sizeof nom, "log_%Y-%m-%d_%H-%M-%S.csv", &local);
-    snprintf(chemin, sizeof chemin, "%s/%s", dossier, nom);
+    strftime(nom, sizeof nom, heure_gps_ok ? "log_%Y-%m-%d_%H-%M-%S.csv"
+                                           : "log_attente-gps_%Y-%m-%d_%H-%M-%S.csv",
+             &local);
+    snprintf(chemin, sizeof chemin, "%s/%s", dossier_log, nom);
 
     fichier = fopen(chemin, "w");
     if (!fichier) {
@@ -61,10 +147,7 @@ int datalog_init(void)
     clock_gettime(CLOCK_MONOTONIC, &lancement);
 
     // Lien vers le dernier fichier, pratique pour le retrouver
-    snprintf(lien, sizeof lien, "%s/dernier.csv", dossier);
-    unlink(lien);
-    if (symlink(nom, lien) < 0)
-        perror("[DATALOG] lien dernier.csv");
+    mettre_a_jour_lien(nom);
 
     return 0;
 }
@@ -78,9 +161,8 @@ void datalog_write(const DonneesVehicule m)
 {
     static const char *etats[] = {"attente", "mesure", "pause"};
     struct timespec t;
-    time_t maintenant = time(NULL);
     struct tm local;
-    char heure[16];
+    char heure[16] = "";   /* vide tant que le GPS n'a pas donné l'heure */
 
     if (!fichier)
         return;
@@ -89,8 +171,11 @@ void datalog_write(const DonneesVehicule m)
     double depuis_lancement = (t.tv_sec - lancement.tv_sec)
                             + (t.tv_nsec - lancement.tv_nsec) / 1e9;
 
-    localtime_r(&maintenant, &local);
-    strftime(heure, sizeof heure, "%H:%M:%S", &local);
+    if (heure_gps_ok) {
+        time_t maintenant = maintenant_gps();
+        localtime_r(&maintenant, &local);
+        strftime(heure, sizeof heure, "%H:%M:%S", &local);
+    }
 
     fprintf(fichier, "%s,%.1f,%s,%.1f,%.1f,%.2f,%.2f,%.2f,%.6f,%.6f,%.2f,%.2f,%.1f,%.1f,%.3f,%.3f,%.3f\n",
             heure, depuis_lancement,
